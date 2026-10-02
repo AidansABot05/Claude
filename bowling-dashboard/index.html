@@ -1,0 +1,787 @@
+<title>Fast Lane Deal Tracker</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..900&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: a dashboard on a "lane" grid. Sticky tab bar, summary tiles first, detail panels below. */
+:root {
+  --bg: #f3f4f6;
+  --surface: #ffffff;
+  --sunk: #e8eaee;
+  --ink: #131c2e;
+  --muted: #5b6475;
+  --line: #d5d9e0;
+  --accent: #b3122b;      /* the red stripe on a pin's neck */
+  --accent-soft: #f6dde1;
+  --maple: #b9853f;       /* lane wood */
+  --maple-soft: #f1e4d0;
+  --navy: #2a4a7f;
+  --navy-soft: #dce5f3;
+  --good: #1f7a4d; --good-soft: #d9efe3;
+  --warn: #9a6200; --warn-soft: #f6e8cc;
+  --bad: #a3242f;  --bad-soft: #f5dadd;
+  --display: "Archivo", "Arial Narrow", system-ui, sans-serif;
+  --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f141d; --surface: #171e2b; --sunk: #202939; --ink: #e8ebf1; --muted: #9aa3b5; --line: #2c3648;
+    --accent: #ff5a6e; --accent-soft: #3a1d25; --maple: #d9a964; --maple-soft: #34291a;
+    --navy: #8fb0e8; --navy-soft: #1f2c45;
+    --good: #5cc98f; --good-soft: #163327; --warn: #e8b553; --warn-soft: #36290f; --bad: #ff7d86; --bad-soft: #3a1b20;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f141d; --surface: #171e2b; --sunk: #202939; --ink: #e8ebf1; --muted: #9aa3b5; --line: #2c3648;
+  --accent: #ff5a6e; --accent-soft: #3a1d25; --maple: #d9a964; --maple-soft: #34291a;
+  --navy: #8fb0e8; --navy-soft: #1f2c45;
+  --good: #5cc98f; --good-soft: #163327; --warn: #e8b553; --warn-soft: #36290f; --bad: #ff7d86; --bad-soft: #3a1b20;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 15px; line-height: 1.55; }
+a { color: var(--navy); }
+.wrap { max-width: 1180px; margin: 0 auto; padding-inline: 20px; padding-block: 0 64px; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; margin: 0; }
+h1 { font-size: clamp(28px, 4.4vw, 44px); font-weight: 800; font-stretch: 112%; letter-spacing: -0.01em; line-height: 1.05; }
+h2 { font-size: 22px; font-weight: 750; font-stretch: 108%; }
+h3 { font-size: 16px; font-weight: 700; font-stretch: 104%; }
+p { margin: 0; }
+.eyebrow { font-family: var(--mono); font-size: 11.5px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+.num { font-variant-numeric: tabular-nums; font-family: var(--mono); }
+.muted { color: var(--muted); }
+.small { font-size: 13px; }
+
+/* header */
+header.top { padding-block: 28px 18px; display: grid; gap: 14px; }
+.lane-strip { display: grid; grid-template-columns: repeat(24, 1fr); gap: 3px; height: 14px; max-width: 100%; }
+.lane-strip span { background: linear-gradient(90deg, var(--maple-soft), var(--maple) 50%, var(--maple-soft)); border-radius: 2px; position: relative; }
+.lane-strip span::after { content: ""; position: absolute; left: 50%; top: 4px; width: 3px; height: 3px; margin-left: -1.5px; border-radius: 50%; background: var(--surface); opacity: .8; }
+.lede { max-width: 72ch; color: var(--muted); }
+.lede strong { color: var(--ink); }
+
+/* tabs */
+nav.tabs { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); display: flex; gap: 4px; overflow-x: auto; padding-block: 8px; }
+nav.tabs button { font: 600 14px var(--body); color: var(--muted); background: none; border: 1px solid transparent; border-radius: 8px; padding: 8px 14px; cursor: pointer; white-space: nowrap; }
+nav.tabs button:hover { color: var(--ink); background: var(--sunk); }
+nav.tabs button[aria-selected="true"] { color: var(--ink); background: var(--surface); border-color: var(--line); }
+nav.tabs button:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--navy); outline-offset: 2px; }
+section.panel { padding-top: 24px; display: grid; gap: 22px; }
+
+/* tiles */
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+.tile { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; display: grid; gap: 6px; align-content: start; min-width: 0; }
+.tile .big { font-family: var(--display); font-weight: 800; font-stretch: 110%; font-size: 30px; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.tile.flag { border-color: var(--accent); box-shadow: inset 4px 0 0 var(--accent); }
+
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 20px; display: grid; gap: 12px; min-width: 0; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+.pill { display: inline-flex; align-items: center; gap: 6px; font: 600 12px var(--body); padding: 2px 9px; border-radius: 999px; white-space: nowrap; }
+.pill.good { background: var(--good-soft); color: var(--good); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.info { background: var(--navy-soft); color: var(--navy); }
+
+/* fact list */
+dl.facts { display: grid; grid-template-columns: minmax(130px, 34%) 1fr; gap: 0; margin: 0; }
+dl.facts dt, dl.facts dd { padding: 9px 0; border-top: 1px solid var(--line); margin: 0; }
+dl.facts dt { color: var(--muted); font-size: 13.5px; padding-right: 12px; }
+dl.facts dd { min-width: 0; }
+dl.facts sup a { text-decoration: none; font-size: 11px; font-family: var(--mono); }
+
+ul.clean { margin: 0; padding-left: 18px; display: grid; gap: 7px; }
+ol.steps { margin: 0; padding-left: 22px; display: grid; gap: 10px; }
+ol.steps li::marker { font-family: var(--mono); color: var(--accent); font-weight: 500; }
+
+/* tables */
+.tbl-wrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font: 600 11.5px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+td.r, th.r { text-align: right; }
+tr.grp td { background: var(--sunk); font-weight: 600; font-size: 12.5px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+tr.total td { font-weight: 700; border-top: 2px solid var(--ink); border-bottom: none; font-size: 15px; }
+
+/* bars */
+.bars { display: grid; gap: 10px; }
+.bar-row { display: grid; grid-template-columns: minmax(110px, 180px) 1fr minmax(78px, auto); gap: 10px; align-items: center; font-size: 13.5px; }
+.bar-track { height: 18px; background: var(--sunk); border-radius: 4px; overflow: hidden; }
+.bar-fill { height: 100%; border-radius: 4px; }
+.stack { display: flex; height: 26px; border-radius: 6px; overflow: hidden; background: var(--sunk); }
+.stack div { height: 100%; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: 13px; color: var(--muted); }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+
+/* calculator controls */
+.controls { display: flex; flex-wrap: wrap; gap: 14px 22px; align-items: end; }
+.field { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+.field input, .field select { font: 500 14px var(--mono); color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px; width: 130px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--surface); }
+.seg button { font: 600 13px var(--body); color: var(--muted); background: none; border: 0; padding: 8px 14px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+td input.amt { font: 500 13.5px var(--mono); width: 120px; text-align: right; color: var(--ink); background: transparent; border: 1px solid transparent; border-radius: 5px; padding: 3px 6px; }
+td input.amt:hover { border-color: var(--line); }
+td input.amt:focus { border-color: var(--navy); background: var(--surface); }
+.btn { font: 600 13.5px var(--body); border-radius: 8px; padding: 8px 14px; cursor: pointer; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+.btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.btn.ghost { background: none; }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+
+/* tracker */
+.trk-head { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+.progress { display: flex; height: 10px; border-radius: 99px; overflow: hidden; background: var(--sunk); min-width: 200px; flex: 1; max-width: 420px; }
+.progress div { height: 100%; }
+.task-group { display: grid; gap: 8px; }
+.task { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: grid; grid-template-columns: auto 1fr auto; gap: 6px 12px; align-items: start; }
+.task[data-status="done"] .t-title { text-decoration: line-through; color: var(--muted); }
+.task[data-status="blocked"] { box-shadow: inset 4px 0 0 var(--bad); }
+.task[data-status="doing"] { box-shadow: inset 4px 0 0 var(--warn); }
+.task[data-status="done"] { box-shadow: inset 4px 0 0 var(--good); }
+.task select { font: 600 12.5px var(--body); border-radius: 999px; padding: 3px 8px; border: 1px solid var(--line); background: var(--sunk); color: var(--ink); }
+.t-title { font-weight: 600; }
+.t-meta { grid-column: 2 / 4; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; font-size: 12.5px; color: var(--muted); }
+.t-note { grid-column: 2 / 4; }
+.t-note textarea { width: 100%; font: 14px var(--body); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px; resize: vertical; min-height: 36px; }
+.linkbtn { background: none; border: 0; padding: 0; font: inherit; color: var(--navy); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.linkbtn.danger { color: var(--bad); }
+.addform { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+.addform input[type=text], .addform select { font: 14px var(--body); color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px; }
+.addform input[type=text] { flex: 1; min-width: 220px; }
+.notice { background: var(--navy-soft); color: var(--ink); border-radius: 10px; padding: 12px 14px; font-size: 14px; }
+.verdict { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.sources ol { margin: 0; padding-left: 22px; display: grid; gap: 6px; font-size: 13.5px; }
+.sources li { overflow-wrap: anywhere; }
+
+@media (max-width: 560px) {
+  dl.facts { grid-template-columns: 1fr; }
+  dl.facts dt { border-top: 1px solid var(--line); padding-bottom: 0; }
+  dl.facts dd { border-top: 0; padding-top: 2px; }
+  .bar-row { grid-template-columns: 1fr auto; }
+  .bar-row .bar-track { grid-column: 1 / -1; grid-row: 2; }
+  .task { grid-template-columns: 1fr; }
+  .t-meta, .t-note { grid-column: 1; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .bar-fill, .stack div, .progress div { transition: width .35s ease; }
+}
+</style>
+
+<div class="wrap">
+  <header class="top">
+    <div class="lane-strip" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+    <div class="eyebrow">Chillicothe, Missouri · 24 lanes · research as of Oct 2, 2026</div>
+    <h1>The Fast Lane: buy it or build our own?</h1>
+    <p class="lede">The bowling alley in Chillicothe is <strong>The Fast Lane Family Entertainment Center</strong> at 2870 Grand Dr. <strong>The City of Chillicothe owns it</strong> and pays Maxim Golf, LLC to run it. A purchase would be a deal with the city council, not a normal business sale. This page has the research, a cost model for building a new 24-lane center, and a shared checklist for the group.</p>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="Dashboard sections">
+    <button role="tab" id="tab-overview" aria-controls="p-overview" aria-selected="true">Overview</button>
+    <button role="tab" id="tab-fastlane" aria-controls="p-fastlane" aria-selected="false">Fast Lane research</button>
+    <button role="tab" id="tab-buy" aria-controls="p-buy" aria-selected="false">Buying it</button>
+    <button role="tab" id="tab-build" aria-controls="p-build" aria-selected="false">Build 24 lanes</button>
+    <button role="tab" id="tab-tracker" aria-controls="p-tracker" aria-selected="false">Tracker</button>
+    <button role="tab" id="tab-sources" aria-controls="p-sources" aria-selected="false">Sources</button>
+  </nav>
+
+  <!-- OVERVIEW -->
+  <section class="panel" id="p-overview" role="tabpanel" aria-labelledby="tab-overview">
+    <div class="tiles">
+      <div class="tile flag">
+        <span class="eyebrow">Owner</span>
+        <span class="big">City-owned</span>
+        <span class="small muted">Managed by Maxim Golf, LLC under a personal services agreement<sup><a href="#src-4">4</a></sup></span>
+      </div>
+      <div class="tile">
+        <span class="eyebrow">Est. purchase range</span>
+        <span class="big num">$0.8M – $1.6M</span>
+        <span class="small muted">Our estimate from Missouri listings at $33k–$66k per lane, real estate included. It needs an appraisal.</span>
+      </div>
+      <div class="tile">
+        <span class="eyebrow">Build new, 24 lanes</span>
+        <span class="big num" id="ov-build">$8.0M</span>
+        <span class="small muted">Mid scenario from the cost model. Range <span class="num" id="ov-build-range">$4.8M – $12.8M</span></span>
+      </div>
+      <div class="tile">
+        <span class="eyebrow">Group checklist</span>
+        <span class="big num" id="ov-progress">–</span>
+        <span class="small muted" id="ov-progress-sub">Shared due-diligence tasks, live for everyone</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Buy vs. build: what it takes to pay back</h2>
+      <p class="small muted">Yearly loan payment at 90% financing, 25 years, using the rate in the Build tab. Compared with what a 24-lane small-town center can plausibly gross.</p>
+      <div class="bars" id="ov-bars"></div>
+      <p class="small muted">Revenue band assumes $25k–$35k per lane per year for a league-heavy small market. The industry median is about $73k per lane, but that figure leans on big-metro entertainment centers.<sup><a href="#src-12">12</a></sup> Verify against the city's actual bowling fund numbers.</p>
+    </div>
+
+    <div class="verdict">
+      <div class="card">
+        <span class="pill good">Recommendation</span>
+        <h3>Pursue the Fast Lane before building</h3>
+        <p>A new 24-lane building would cost roughly 5 to 10 times what the existing center is likely worth. A town of about 12,000 people can't support two 24-lane houses, and the city has spent public money keeping this one open. It recently put about $211k into new scoring and lane leveling, and it covered a $30k revenue shortfall in the 2025–26 budget. A city carrying a money-losing amenity may be open to an offer.</p>
+      </div>
+      <div class="card">
+        <span class="pill warn">Biggest unknowns</span>
+        <ul class="clean">
+          <li>Will the council sell at all, or only lease or re-contract management?</li>
+          <li>Actual revenue and expenses for the bowling fund (Sunshine Law request)</li>
+          <li>Building size, roof and HVAC condition, and pinsetter age and type</li>
+          <li>Any leftover TIF obligations (Ord. 2004-87) and rules on ARPA-funded equipment</li>
+        </ul>
+      </div>
+      <div class="card">
+        <span class="pill info">Next three moves</span>
+        <ol class="steps">
+          <li>Call the City Administrator and ask, informally, whether the city would consider selling or leasing the Fast Lane.</li>
+          <li>File a Missouri Sunshine Law request for five years of bowling fund financials, the Maxim agreement, and the Jersey's lease.</li>
+          <li>Talk to an SBA lender with those numbers in hand.</li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <!-- FAST LANE RESEARCH -->
+  <section class="panel" id="p-fastlane" role="tabpanel" aria-labelledby="tab-fastlane" hidden>
+    <div class="cols">
+      <div class="card">
+        <h2>The property</h2>
+        <dl class="facts">
+          <dt>Name</dt><dd>The Fast Lane Family Entertainment Center ("Fast Lane Family Fun Center")<sup><a href="#src-1">1</a></sup></dd>
+          <dt>Address</dt><dd>2870 Grand Dr, Chillicothe, MO 64601. North side of town near US-65 and Hwy 190, behind Chillicothe High School, next to B&amp;B Grand 6 theater<sup><a href="#src-3">3</a></sup></dd>
+          <dt>Parcel</dt><dd class="num">06-06.00-24-0-00-71.09</dd>
+          <dt>Lot</dt><dd><span class="num">3.60</span> acres, Plaza 1st Corrected Subdivision<sup><a href="#src-3">3</a></sup></dd>
+          <dt>Lanes</dt><dd><span class="num">24</span> lanes, plus pool tables, arcade, laser tag, snack bar, pro shop<sup><a href="#src-2">2</a></sup></dd>
+          <dt>Restaurant</dt><dd>Jersey's Sports Grill, on the north end of the building<sup><a href="#src-3">3</a></sup></dd>
+          <dt>Building size</dt><dd><span class="pill warn">Unknown</span> Get it from the county assessor</dd>
+          <dt>Phone</dt><dd class="num">(660) 707-1700</dd>
+        </dl>
+      </div>
+      <div class="card">
+        <h2>Ownership and operations</h2>
+        <dl class="facts">
+          <dt>Owner</dt><dd>City of Chillicothe (described as the "City Owned Fast Lane Family Entertainment Center")<sup><a href="#src-5">5</a></sup></dd>
+          <dt>Operator</dt><dd>Maxim Golf, LLC, a Kansas City golf and recreation management firm that also runs the Chillicothe Country Club<sup><a href="#src-4">4</a></sup><sup><a href="#src-9">9</a></sup></dd>
+          <dt>Management fee</dt><dd>
+            <span class="num">$5,300/mo + 12%</span> contingent (2025–26)<br>
+            <span class="num">$5,400/mo + 13.5%</span> (2026–27)<br>
+            <span class="num">$5,500/mo + 15%</span> (2027–28)<sup><a href="#src-4">4</a></sup>
+          </dd>
+          <dt>Restaurant lease</dt><dd>Jersey's LLC, <span class="num">$2,500/mo</span> base rent, through <span class="num">Mar 31, 2027</span><sup><a href="#src-4">4</a></sup></dd>
+          <dt>Origin</dt><dd>Built as a new recreational facility under the "Fast Lanes Recreational Center" TIF, approved Nov 8, 2004 (Ord. 2004-87), with an estimated 28 new jobs<sup><a href="#src-6">6</a></sup></dd>
+        </dl>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Recent money signals</h2>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>When</th><th>What happened</th><th class="r">Amount</th><th>Read</th></tr></thead>
+          <tbody>
+            <tr><td>Oct 28, 2024</td><td>Council approved a Jayhawk Bowling Supply contract for new scoring, management and marketing systems, 50-inch monitors, and lane leveling. Funded by $135,906 ARPA, $64,764 capital improvement, and $10,800 from the bowling cash fund.<sup><a href="#src-7">7</a></sup></td><td class="r num">$211,470</td><td><span class="pill good">Recent upgrade</span></td></tr>
+            <tr><td>FY 2025–26</td><td>Budget amendment added money for a revenue shortfall at the bowling alley<sup><a href="#src-8">8</a></sup></td><td class="r num">$30,000</td><td><span class="pill bad">Losing money</span></td></tr>
+            <tr><td>FY 2025–26</td><td>Maxim agreement amended: fixed fee plus a rising contingent percentage through 2028<sup><a href="#src-4">4</a></sup></td><td class="r num">$63.6k+/yr</td><td><span class="pill info">Fixed cost</span></td></tr>
+            <tr><td>Jan 12, 2026</td><td>Annual audit by Conrad and Higgins covers the bowling alley and golf course<sup><a href="#src-10">10</a></sup></td><td class="r num">≤ $42,500</td><td><span class="pill info">Request it</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="cols">
+      <div class="card">
+        <h2>The market</h2>
+        <dl class="facts">
+          <dt>Chillicothe population</dt><dd><span class="num">≈12,110</span> (2024 est.)<sup><a href="#src-11">11</a></sup></dd>
+          <dt>Livingston County</dt><dd><span class="num">≈14,364</span> (2024 est.)</dd>
+          <dt>Median household income</dt><dd>City <span class="num">$58,804</span> · county <span class="num">$63,627</span></dd>
+          <dt>Sales tax</dt><dd><span class="num">7.98%–8.98%</span> combined</dd>
+          <dt>Location</dt><dd>County seat at the junction of US-36 and US-65; "Home of Sliced Bread" tourism</dd>
+          <dt>Nearby bowling</dt><dd>Brookfield Bowl in Brookfield, about 30 miles east. Other nearby towns still need checking.</dd>
+        </dl>
+      </div>
+      <div class="card">
+        <h2>Bowling history in town</h2>
+        <ul class="clean">
+          <li><strong>1940:</strong> Barker's Bowling Palace opens with 4 lanes at 4th and Maple.<sup><a href="#src-13">13</a></sup></li>
+          <li><strong>1961:</strong> Chilli Bowl opens with 12 lanes and automatic pinspotters.</li>
+          <li><strong>2004:</strong> City approves a TIF for the Fast Lanes Recreational Center.</li>
+          <li><strong>2014:</strong> Chilli Bowl closes after 53 years, leaving the Fast Lane as the only center in town.</li>
+          <li><strong>2024:</strong> City funds a new scoring system and lane leveling.</li>
+        </ul>
+        <p class="small muted">Active leagues are listed on LeagueSecretary (center #11961). Counting league bowlers is on the checklist.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- BUYING IT -->
+  <section class="panel" id="p-buy" role="tabpanel" aria-labelledby="tab-buy" hidden>
+    <div class="notice">Because the city owns the Fast Lane, there's no listing and no asking price. Every number here is our estimate until we have the city's financials and an appraisal.</div>
+    <div class="cols">
+      <div class="card">
+        <h2>What it might be worth</h2>
+        <div class="tbl-wrap">
+          <table>
+            <thead><tr><th>Method</th><th>Basis</th><th class="r">24-lane value</th></tr></thead>
+            <tbody>
+              <tr><td>Per-lane, business only</td><td>$25k–$45k/lane incl. equipment and goodwill<sup><a href="#src-12">12</a></sup></td><td class="r num">$600k – $1.08M</td></tr>
+              <tr><td>Missouri listings with real estate</td><td>Sullivan 12 lanes $790k ($66k/lane) · Joplin 40 lanes $2.2M ($55k/lane) · Hermitage 10 lanes $1.9M<sup><a href="#src-14">14</a></sup></td><td class="r num">$0.8M – $1.6M</td></tr>
+              <tr><td>Earnings multiple</td><td>2–3.5× owner earnings or 3–5× EBITDA.<sup><a href="#src-12">12</a></sup> Earnings appear to be negative right now.</td><td class="r num">Low</td></tr>
+              <tr><td>National median ask</td><td>BizBuySell median for an established bowling alley<sup><a href="#src-14">14</a></sup></td><td class="r num">$1.43M</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="small muted">A city that is subsidizing the operation has a reason to accept less than replacement value. A first offer around $750k–$900k is reasonable to test interest, assuming inspections come back clean.</p>
+      </div>
+      <div class="card">
+        <h2>How a city sale usually works</h2>
+        <ol class="steps">
+          <li>Informal conversation with the City Administrator and Mayor about intent.</li>
+          <li>Council discussion. The city may order an appraisal and decide whether to sell, lease, or rebid management.</li>
+          <li>Public process. Cities usually sell through sealed bids or a request for proposals, and anyone can bid.</li>
+          <li>Council passes an ordinance authorizing the sale or lease and the contract.</li>
+          <li>Closing. Assign or end the Maxim agreement and the Jersey's lease, and transfer liquor and food licenses.</li>
+        </ol>
+        <p class="small muted">Confirm the exact steps with the city attorney. Ask whether the ARPA-funded scoring equipment comes with federal disposition rules, and whether the 2004 TIF has any remaining obligations.</p>
+      </div>
+    </div>
+    <div class="cols">
+      <div class="card">
+        <h2>Other ways in</h2>
+        <ul class="clean">
+          <li><strong>Long-term lease</strong> with an option to buy. Less cash up front, and the city keeps the asset.</li>
+          <li><strong>Bid for the management contract</strong> when Maxim's term runs out (fees are set through 2027–28).</li>
+          <li><strong>Buy the operation and lease the building.</strong> Pay for equipment and goodwill only, and lease the real estate from the city.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h2>Financing an acquisition</h2>
+        <ul class="clean">
+          <li><strong>SBA 7(a):</strong> at least 10% cash injection for business acquisitions under SOP 50 10 8 (June 2025). On $1.2M, that's $120k or more at closing.<sup><a href="#src-15">15</a></sup></li>
+          <li><strong>SBA 504:</strong> for the real-estate portion. Up to about 90% financing on special-use property like bowling centers.</li>
+          <li>Rates are prime plus a margin. Terms run up to 25 years with real estate.</li>
+          <li>Lenders will want 3 years of financials. The city's bowling fund records and audit can serve that purpose.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- BUILD -->
+  <section class="panel" id="p-build" role="tabpanel" aria-labelledby="tab-build" hidden>
+    <div class="card">
+      <div class="trk-head">
+        <h2>24-lane build cost model</h2>
+        <button class="btn ghost" id="reset-build" type="button">Reset to defaults</button>
+      </div>
+      <div class="controls">
+        <div class="field">Scenario
+          <div class="seg" id="scenario" role="group" aria-label="Scenario">
+            <button type="button" data-v="low" aria-pressed="false">Low</button>
+            <button type="button" data-v="mid" aria-pressed="true">Mid</button>
+            <button type="button" data-v="high" aria-pressed="false">High</button>
+          </div>
+        </div>
+        <div class="field">Pinsetters
+          <div class="seg" id="pintype" role="group" aria-label="Pinsetter type">
+            <button type="button" data-v="string" aria-pressed="true">String</button>
+            <button type="button" data-v="freefall" aria-pressed="false">Free-fall</button>
+          </div>
+        </div>
+        <label class="field" for="lanes-in">Lanes<input id="lanes-in" type="number" min="4" max="60" step="2" value="24"></label>
+        <label class="field" for="sf-in">Building sq ft<input id="sf-in" type="number" min="8000" step="500" value="28000"></label>
+        <label class="field" for="psf-in">Build $/sq ft<input id="psf-in" type="number" min="50" step="5" value="150"></label>
+        <label class="field" for="rate-in">Loan rate %<input id="rate-in" type="number" min="0" step="0.25" value="8.5"></label>
+      </div>
+      <p class="small muted">Amounts in the table are editable. Your edits save in this browser only and are not shared.</p>
+    </div>
+
+    <div class="tiles">
+      <div class="tile flag"><span class="eyebrow">Total project</span><span class="big num" id="b-total">–</span><span class="small muted" id="b-perlane">–</span></div>
+      <div class="tile"><span class="eyebrow">Cash at closing (10%)</span><span class="big num" id="b-equity">–</span><span class="small muted">SBA minimum injection</span></div>
+      <div class="tile"><span class="eyebrow">Loan payment / year</span><span class="big num" id="b-debt">–</span><span class="small muted" id="b-debt-sub">90% financed, 25 years</span></div>
+      <div class="tile"><span class="eyebrow">Revenue to cover debt</span><span class="big num" id="b-need">–</span><span class="small muted">Debt at ~20% of revenue, a common lender comfort level</span></div>
+    </div>
+
+    <div class="card">
+      <h3>Where the money goes</h3>
+      <div class="stack" id="b-stack" role="img" aria-label="Cost by category"></div>
+      <div class="legend" id="b-legend"></div>
+    </div>
+
+    <div class="card">
+      <div class="tbl-wrap">
+        <table id="b-table">
+          <thead><tr><th>Line item</th><th>Basis</th><th class="r">Amount</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="cols">
+      <div class="card">
+        <h3>Notes on the numbers</h3>
+        <ul class="clean small">
+          <li>A 24-lane center needs about 24,000–30,000 sq ft.<sup><a href="#src-16">16</a></sup> A pre-engineered metal building keeps the shell cheap, but the bar, kitchen, restrooms and lane-area finish push it to $110–$200/sq ft in rural Missouri.</li>
+          <li>Equipment for 24 lanes typically runs $1.1M–$1.9M.<sup><a href="#src-16">16</a></sup> String pinsetters cost less to buy and about 30–40% less to run than free-fall.<sup><a href="#src-17">17</a></sup></li>
+          <li>The scoring line uses Chillicothe's own 2024 contract as a benchmark: $211k for 24 lanes, about $8.8k per lane.</li>
+          <li>Land: a 5.5-acre commercial site on Hwy 36 was listed near $72k/acre. Farm ground nearby is about $7k/acre.<sup><a href="#src-18">18</a></sup></li>
+          <li>Several per-lane equipment figures come from equipment-vendor guides. Treat them as rough until Brunswick or QubicaAMF distributors quote.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Reading the result</h3>
+        <p>At the mid scenario, the loan payment alone is close to what the whole center might gross in a year. A new build only works with much higher per-lane revenue (big-city entertainment-center numbers), a large cash down payment, or public incentives like the TIF the city used in 2004.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- TRACKER -->
+  <section class="panel" id="p-tracker" role="tabpanel" aria-labelledby="tab-tracker" hidden>
+    <div class="card">
+      <div class="trk-head">
+        <div>
+          <h2>Due-diligence checklist</h2>
+          <p class="small muted" id="trk-status">Connecting to the shared checklist…</p>
+        </div>
+        <div class="progress" id="trk-bar" aria-hidden="true"></div>
+      </div>
+      <div class="legend" id="trk-legend"></div>
+    </div>
+    <div id="trk-groups" style="display:grid;gap:22px"></div>
+    <div class="card" id="trk-add-card" hidden>
+      <h3>Add a task</h3>
+      <form class="addform" id="trk-add">
+        <label class="field" for="new-title" style="flex:1">Task<input type="text" id="new-title" required maxlength="200" placeholder="e.g. Ask Maxim for league counts"></label>
+        <label class="field" for="new-cat">Section
+          <select id="new-cat"></select>
+        </label>
+        <button class="btn primary" type="submit">Add task</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- SOURCES -->
+  <section class="panel sources" id="p-sources" role="tabpanel" aria-labelledby="tab-sources" hidden>
+    <div class="card">
+      <h2>Sources</h2>
+      <p class="small muted">Gathered Oct 2, 2026. Council details come from local news summaries of meeting minutes. Confirm against the official minutes before relying on them.</p>
+      <ol>
+        <li id="src-1"><a href="https://fastlanefun.com/" target="_blank" rel="noopener">Fast Lane Family Fun Center</a> (official site)</li>
+        <li id="src-2"><a href="https://www.yelp.com/biz/the-fast-lane-family-entertainment-center-chillicothe" target="_blank" rel="noopener">Yelp listing</a> · <a href="http://www.chillicothemo.com/list/member/the-fast-lane-165" target="_blank" rel="noopener">Chillicothe Chamber listing</a></li>
+        <li id="src-3"><a href="https://www.loopnet.com/property/2870-grand-dr-chillicothe-mo-64601/29117-060600240007109/" target="_blank" rel="noopener">LoopNet parcel record, 2870 Grand Dr</a></li>
+        <li id="src-4"><a href="https://www.kttn.com/chillicothe-city-council-approves-2025-2026-budget-and-multiple-ordinances/" target="_blank" rel="noopener">KTTN: Council approves 2025–2026 budget and ordinances</a> (Maxim amendment, Jersey's lease)</li>
+        <li id="src-5"><a href="https://kchi.com/?p=69042" target="_blank" rel="noopener">KCHI: Upgrades to Fast Lane approved by City Council</a></li>
+        <li id="src-6"><a href="https://auditor.mo.gov/TIF/ViewTif/48" target="_blank" rel="noopener">Missouri State Auditor: Fast Lanes Recreational Center TIF</a></li>
+        <li id="src-7"><a href="https://www.kttn.com/chillicothe-city-council-approves-four-ordinances-at-october-28-meeting/" target="_blank" rel="noopener">KTTN: Four ordinances at Oct 28 meeting</a> · <a href="https://www.chillicothecity.org/sites/g/files/vyhlif6601/f/minutes/20._meeting_10-28-2024.pdf" target="_blank" rel="noopener">Minutes PDF</a></li>
+        <li id="src-8"><a href="https://kchi.com/latest-news/chillicothe-city-budget-amended/" target="_blank" rel="noopener">KCHI: Chillicothe city budget amended</a></li>
+        <li id="src-9"><a href="https://maximgolfsolutions.com/about-us/" target="_blank" rel="noopener">Maxim Golf Solutions</a></li>
+        <li id="src-10"><a href="https://www.chillicothecity.org/AgendaCenter/ViewFile/Minutes/_01122026-78" target="_blank" rel="noopener">City Council minutes, Jan 12, 2026</a></li>
+        <li id="src-11"><a href="https://en.wikipedia.org/wiki/Livingston_County,_Missouri" target="_blank" rel="noopener">Livingston County, Missouri</a> · <a href="https://www.zip-codes.com/city/mo-chillicothe.asp" target="_blank" rel="noopener">Chillicothe demographics</a> · <a href="https://zamp.com/resources/chillicothe-missouri-sales-tax/" target="_blank" rel="noopener">Sales tax</a></li>
+        <li id="src-12"><a href="https://dealstream.com/industry-guides/bowling-alleys/rules-of-thumb" target="_blank" rel="noopener">DealStream bowling rules of thumb</a> · <a href="https://ctacquisitions.com/sell-your-business/bowling-alley/" target="_blank" rel="noopener">CT Acquisitions</a> · <a href="https://frank-thecrank.com/bpaa-bowling-industry-benchmarking-operating-ratios-study/" target="_blank" rel="noopener">BPAA benchmarking summary</a></li>
+        <li id="src-13"><a href="https://www.chillicothevoice.com/2022/09/01/411034/bowling-that-is-how-we-rolled-" target="_blank" rel="noopener">Chillicothe Voice: Bowling—That Is How We Rolled</a></li>
+        <li id="src-14"><a href="https://www.bizbuysell.com/missouri/bowling-alleys-for-sale/" target="_blank" rel="noopener">BizBuySell: Missouri bowling alleys for sale</a></li>
+        <li id="src-15"><a href="https://angelinvestorsnetwork.com/capital-raising/sba-7a-acquisition-financing-rules-2026" target="_blank" rel="noopener">SBA 7(a) acquisition rules 2026</a> · <a href="https://selectcommercial.com/commercial-real-estate-loans/special-purpose-loans/bowling-alley/" target="_blank" rel="noopener">Bowling alley loans</a></li>
+        <li id="src-16"><a href="https://www.flybowling.com/article/cost-to-build-a-bowling-alley-home-commercial-expert-guide.html" target="_blank" rel="noopener">Cost to build a bowling alley 2026</a> · <a href="https://nedesestimating.com/cost-to-build-a-bowling-alley/" target="_blank" rel="noopener">NEDES estimating</a></li>
+        <li id="src-17"><a href="http://www.flyingbowling.com/blog/string-pinsetter-vs-free-fall-pinsetter.html" target="_blank" rel="noopener">String vs free-fall pinsetters</a> · <a href="https://www.qubicaamfbowling.com/products/pinspotters/edge-string/resources" target="_blank" rel="noopener">QubicaAMF EDGE String</a></li>
+        <li id="src-18"><a href="https://www.weichert.com/136211839/" target="_blank" rel="noopener">Chillicothe Hwy 36 commercial listing</a> · <a href="https://www.weichert.com/137314453/" target="_blank" rel="noopener">Hwy 190 land listing</a></li>
+      </ol>
+    </div>
+  </section>
+</div>
+
+<script>
+(function () {
+  /* ---------- tabs ---------- */
+  const tabs = Array.from(document.querySelectorAll('nav.tabs [role=tab]'));
+  function showTab(id) {
+    tabs.forEach(t => {
+      const on = t.id === id;
+      t.setAttribute('aria-selected', on ? 'true' : 'false');
+      document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
+    });
+    try { localStorage.setItem('fl-tab', id); } catch (e) {}
+  }
+  tabs.forEach(t => t.addEventListener('click', () => showTab(t.id)));
+  document.querySelectorAll('a[href^="#src-"]').forEach(a => a.addEventListener('click', () => showTab('tab-sources')));
+  const hashMap = { overview: 'tab-overview', research: 'tab-fastlane', buy: 'tab-buy', build: 'tab-build', tracker: 'tab-tracker', sources: 'tab-sources' };
+  let start = hashMap[(location.hash || '').slice(1)];
+  if (!start) { try { start = localStorage.getItem('fl-tab'); } catch (e) {} }
+  if (start && document.getElementById(start)) showTab(start);
+
+  /* ---------- money helpers ---------- */
+  const fmtM = v => '$' + (v / 1e6).toFixed(v >= 1e7 ? 1 : 2).replace(/\.?0+$/, '') + 'M';
+  const fmtK = v => v >= 1e6 ? fmtM(v) : '$' + Math.round(v / 1000).toLocaleString() + 'k';
+  const fmt$ = v => '$' + Math.round(v).toLocaleString();
+  const payment = (principal, ratePct, years) => {
+    const r = ratePct / 100 / 12, n = years * 12;
+    if (r === 0) return principal / years;
+    return principal * r / (1 - Math.pow(1 + r, -n)) * 12;
+  };
+
+  /* ---------- build model ---------- */
+  const COLORS = { Site: 'var(--maple)', Building: 'var(--navy)', 'Lane equipment': 'var(--accent)', 'Food, fun & fit-out': 'var(--good)', 'Opening & reserves': 'var(--warn)', Contingency: 'var(--muted)' };
+  const ITEMS = [
+    { id: 'land', g: 'Site', name: 'Land, 4–5 commercial acres', v: { low: 200000, mid: 275000, high: 375000 }, basis: '≈ $45k–$75k/acre' },
+    { id: 'site', g: 'Site', name: 'Site work, ~150-space parking lot, utilities', v: { low: 250000, mid: 400000, high: 600000 }, basis: 'Grading, paving, storm, water/sewer taps' },
+    { id: 'bldg', g: 'Building', name: 'Building, finished', calc: 'bldg', basis: 'sq ft × $/sq ft' },
+    { id: 'ae', g: 'Building', name: 'Architecture & engineering', calc: 'ae', pct: { low: 6, mid: 8, high: 10 }, basis: '% of building' },
+    { id: 'permits', g: 'Building', name: 'Permits, legal, builder\'s risk insurance', v: { low: 40000, mid: 75000, high: 120000 }, basis: 'Allowance' },
+    { id: 'lanebeds', g: 'Lane equipment', name: 'Synthetic lane beds & approaches', perLane: { low: 10000, mid: 13000, high: 18000 }, basis: 'per lane' },
+    { id: 'pins', g: 'Lane equipment', name: 'Pinsetters', perLane: { string: { low: 10000, mid: 15000, high: 22000 }, freefall: { low: 16500, mid: 22000, high: 28500 } }, basis: 'per lane' },
+    { id: 'score', g: 'Lane equipment', name: 'Scoring, masking units & monitors', perLane: { low: 5000, mid: 8800, high: 12000 }, basis: 'per lane (Chillicothe paid ≈ $8.8k)' },
+    { id: 'install', g: 'Lane equipment', name: 'Ball returns, capping, gutters, freight & install', perLane: { low: 4000, mid: 6000, high: 9000 }, basis: 'per lane' },
+    { id: 'balls', g: 'Lane equipment', name: 'House balls, shoes, pins, pro-shop stock', v: { low: 40000, mid: 60000, high: 90000 }, basis: 'Allowance' },
+    { id: 'kitchen', g: 'Food, fun & fit-out', name: 'Kitchen & bar build-out', v: { low: 150000, mid: 250000, high: 400000 }, basis: 'Hood, walk-in, bar' },
+    { id: 'arcade', g: 'Food, fun & fit-out', name: 'Arcade, laser tag, redemption', v: { low: 75000, mid: 150000, high: 300000 }, basis: 'Purchase (leasing/revenue share is cheaper)' },
+    { id: 'ffe', g: 'Food, fun & fit-out', name: 'Furniture, seating, AV & sound', v: { low: 75000, mid: 125000, high: 200000 }, basis: 'Allowance' },
+    { id: 'tech', g: 'Food, fun & fit-out', name: 'POS, booking, cameras, Wi-Fi', v: { low: 30000, mid: 50000, high: 80000 }, basis: 'Allowance' },
+    { id: 'sign', g: 'Food, fun & fit-out', name: 'Signage & branding', v: { low: 20000, mid: 40000, high: 60000 }, basis: 'Pylon + building' },
+    { id: 'preopen', g: 'Opening & reserves', name: 'Pre-opening staff, training, marketing', v: { low: 60000, mid: 100000, high: 150000 }, basis: '2–3 months' },
+    { id: 'wc', g: 'Opening & reserves', name: 'Working capital reserve', v: { low: 150000, mid: 250000, high: 350000 }, basis: '≈ 6 months of fixed costs' },
+    { id: 'cont', g: 'Contingency', name: 'Contingency', calc: 'cont', pct: { low: 5, mid: 10, high: 15 }, basis: '% of all costs except land & reserve' }
+  ];
+  const SF = { low: 24000, mid: 28000, high: 32000 };
+  const PSF = { low: 110, mid: 150, high: 200 };
+  const DEF = { scenario: 'mid', pin: 'string', lanes: 24, rate: 8.5, sf: null, psf: null, over: {} };
+  let st = JSON.parse(JSON.stringify(DEF));
+  try { const s = JSON.parse(localStorage.getItem('fl-build') || 'null'); if (s && s.scenario) st = Object.assign(st, s); } catch (e) {}
+  const save = () => { try { localStorage.setItem('fl-build', JSON.stringify(st)); } catch (e) {} };
+
+  function compute(scn, pin, lanes, sf, psf, over) {
+    over = over || {};
+    const rows = [];
+    let bldg = sf * psf;
+    for (const it of ITEMS) {
+      let amt;
+      if (it.calc === 'bldg') amt = bldg;
+      else if (it.calc === 'ae') amt = bldg * it.pct[scn] / 100;
+      else if (it.calc === 'cont') {
+        const base = rows.filter(r => r.id !== 'land' && r.id !== 'wc').reduce((a, r) => a + r.amt, 0);
+        amt = base * it.pct[scn] / 100;
+      } else if (it.perLane) {
+        const tbl = it.perLane.string ? it.perLane[pin] : it.perLane;
+        amt = tbl[scn] * lanes;
+      } else amt = it.v[scn];
+      const key = scn + ':' + pin + ':' + it.id;
+      if (over[key] != null && !it.calc) amt = over[key];
+      rows.push({ id: it.id, g: it.g, name: it.name, basis: it.basis, amt, key, editable: !it.calc, it });
+    }
+    return rows;
+  }
+  const scnSf = () => st.sf != null ? st.sf : SF[st.scenario];
+  const scnPsf = () => st.psf != null ? st.psf : PSF[st.scenario];
+  const totalFor = scn => compute(scn, st.pin, st.lanes, SF[scn], PSF[scn], {}).reduce((a, r) => a + r.amt, 0);
+
+  const tbody = document.querySelector('#b-table tbody');
+  function basisText(r) {
+    const it = r.it;
+    if (it.calc === 'bldg') return scnSf().toLocaleString() + ' sq ft × $' + scnPsf();
+    if (it.calc === 'ae' || it.calc === 'cont') return it.pct[st.scenario] + '% · ' + it.basis.replace('% of ', 'of ');
+    if (it.perLane) { const t = it.perLane.string ? it.perLane[st.pin] : it.perLane; return st.lanes + ' × ' + fmt$(t[st.scenario]) + ' ' + it.basis.replace('per lane', '').trim(); }
+    return it.basis;
+  }
+  function renderBuild() {
+    document.querySelectorAll('#scenario button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === st.scenario ? 'true' : 'false'));
+    document.querySelectorAll('#pintype button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === st.pin ? 'true' : 'false'));
+    const lanesIn = document.getElementById('lanes-in'), sfIn = document.getElementById('sf-in'), psfIn = document.getElementById('psf-in'), rateIn = document.getElementById('rate-in');
+    if (document.activeElement !== lanesIn) lanesIn.value = st.lanes;
+    if (document.activeElement !== sfIn) sfIn.value = scnSf();
+    if (document.activeElement !== psfIn) psfIn.value = scnPsf();
+    if (document.activeElement !== rateIn) rateIn.value = st.rate;
+
+    const rows = compute(st.scenario, st.pin, st.lanes, scnSf(), scnPsf(), st.over);
+    const total = rows.reduce((a, r) => a + r.amt, 0);
+    const focusedKey = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.key : null;
+    let html = '', lastG = null;
+    for (const r of rows) {
+      if (r.g !== lastG) { const gsum = rows.filter(x => x.g === r.g).reduce((a, x) => a + x.amt, 0); html += '<tr class="grp"><td colspan="2">' + r.g + '</td><td class="r num">' + fmt$(gsum) + '</td></tr>'; lastG = r.g; }
+      const amtCell = r.editable
+        ? '<input class="amt" inputmode="numeric" aria-label="' + r.name.replace(/"/g, '') + ' amount" data-key="' + r.key + '" value="' + Math.round(r.amt).toLocaleString() + '">'
+        : '<span class="num">' + fmt$(r.amt) + '</span>';
+      html += '<tr><td>' + r.name + '</td><td class="muted small">' + basisText(r) + '</td><td class="r">' + amtCell + '</td></tr>';
+    }
+    html += '<tr class="total"><td colspan="2">Total project cost</td><td class="r num">' + fmt$(total) + '</td></tr>';
+    if (!focusedKey) tbody.innerHTML = html;
+    else tbody.dataset.pending = '1';
+
+    document.getElementById('b-total').textContent = fmtM(total);
+    document.getElementById('b-perlane').textContent = fmt$(total / st.lanes) + ' per lane · ' + st.scenario + ' scenario';
+    document.getElementById('b-equity').textContent = fmtK(total * 0.10);
+    const debt = payment(total * 0.9, st.rate, 25);
+    document.getElementById('b-debt').textContent = fmtK(debt);
+    document.getElementById('b-debt-sub').textContent = '90% financed, 25 years at ' + st.rate + '%';
+    document.getElementById('b-need').textContent = fmtM(debt / 0.20);
+
+    // stacked bar
+    const groups = Object.keys(COLORS).map(g => ({ g, v: rows.filter(r => r.g === g).reduce((a, r) => a + r.amt, 0) })).filter(x => x.v > 0);
+    document.getElementById('b-stack').innerHTML = groups.map(x => '<div title="' + x.g + ': ' + fmt$(x.v) + '" style="width:' + (x.v / total * 100) + '%;background:' + COLORS[x.g] + '"></div>').join('');
+    document.getElementById('b-legend').innerHTML = groups.map(x => '<span><i style="background:' + COLORS[x.g] + '"></i>' + x.g + ' <span class="num">' + fmtK(x.v) + ' · ' + Math.round(x.v / total * 100) + '%</span></span>').join('');
+
+    // overview
+    document.getElementById('ov-build').textContent = fmtM(total);
+    document.getElementById('ov-build-range').textContent = fmtM(totalFor('low')) + ' – ' + fmtM(totalFor('high'));
+    renderOverviewBars(total);
+    save();
+  }
+  function renderOverviewBars(buildTotal) {
+    const lanes = 24;
+    const buy = 1200000;
+    const items = [
+      { label: 'Revenue, low ($25k/lane)', v: 25000 * lanes, c: 'var(--good)' },
+      { label: 'Revenue, high ($35k/lane)', v: 35000 * lanes, c: 'var(--good)' },
+      { label: 'Debt: buy at $1.2M', v: payment(buy * 0.9, st.rate, 25), c: 'var(--maple)' },
+      { label: 'Debt: build at ' + fmtM(buildTotal), v: payment(buildTotal * 0.9, st.rate, 25), c: 'var(--accent)' }
+    ];
+    const max = Math.max.apply(null, items.map(i => i.v));
+    document.getElementById('ov-bars').innerHTML = items.map(i =>
+      '<div class="bar-row"><span>' + i.label + '</span><div class="bar-track"><div class="bar-fill" style="width:' + (i.v / max * 100) + '%;background:' + i.c + '"></div></div><span class="num" style="text-align:right">' + fmtK(i.v) + '/yr</span></div>'
+    ).join('');
+  }
+  document.getElementById('scenario').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; st.scenario = b.dataset.v; st.sf = null; st.psf = null; renderBuild(); });
+  document.getElementById('pintype').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; st.pin = b.dataset.v; renderBuild(); });
+  const numIn = (id, fn) => document.getElementById(id).addEventListener('change', e => { const v = parseFloat(e.target.value); if (!isNaN(v) && v >= 0) fn(v); renderBuild(); });
+  numIn('lanes-in', v => { st.lanes = Math.max(1, Math.round(v)); });
+  numIn('sf-in', v => { st.sf = v; });
+  numIn('psf-in', v => { st.psf = v; });
+  numIn('rate-in', v => { st.rate = v; });
+  tbody.addEventListener('change', e => {
+    const k = e.target.dataset && e.target.dataset.key; if (!k) return;
+    const v = parseFloat(String(e.target.value).replace(/[^0-9.]/g, ''));
+    if (!isNaN(v)) st.over[k] = v; else delete st.over[k];
+    e.target.blur();
+    renderBuild();
+  });
+  tbody.addEventListener('focusout', () => { if (tbody.dataset.pending) { delete tbody.dataset.pending; setTimeout(renderBuild, 0); } });
+  document.getElementById('reset-build').addEventListener('click', () => { st = JSON.parse(JSON.stringify(DEF)); renderBuild(); });
+  renderBuild();
+
+  /* ---------- shared tracker (db) ---------- */
+  const STATUSES = [
+    { v: 'todo', label: 'To do', c: 'var(--line)' },
+    { v: 'doing', label: 'In progress', c: 'var(--warn)' },
+    { v: 'blocked', label: 'Blocked', c: 'var(--bad)' },
+    { v: 'done', label: 'Done', c: 'var(--good)' }
+  ];
+  const CATS = ['Ownership & process', 'Financials', 'Physical condition', 'Market', 'Financing', 'Build option'];
+  const groupsEl = document.getElementById('trk-groups');
+  const statusEl = document.getElementById('trk-status');
+  document.getElementById('new-cat').innerHTML = CATS.map(c => '<option>' + c + '</option>').join('');
+  document.getElementById('trk-legend').innerHTML = STATUSES.map(s => '<span><i style="background:' + s.c + '"></i>' + s.label + ' <span class="num" id="cnt-' + s.v + '">0</span></span>').join('');
+
+  let db = null, user = null, me = null, canWrite = true, tasks = [], names = {};
+  let confirmDel = null;
+
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+  async function resolveNames() {
+    if (!user) return;
+    const ids = Array.from(new Set(tasks.map(t => t.assignee).concat(tasks.map(t => t.updatedBy)).filter(Boolean)));
+    if (!ids.length) return;
+    try { const ps = await user.profiles(ids); ids.forEach(id => { names[id] = (ps && ps[id] && ps[id].name) || 'Someone'; }); } catch (e) {}
+    renderTasks();
+  }
+
+  function renderTasks() {
+    const counts = { todo: 0, doing: 0, blocked: 0, done: 0 };
+    tasks.forEach(t => { counts[t.status in counts ? t.status : 'todo']++; });
+    STATUSES.forEach(s => { const el = document.getElementById('cnt-' + s.v); if (el) el.textContent = counts[s.v]; });
+    const n = tasks.length || 1;
+    document.getElementById('trk-bar').innerHTML = ['done', 'doing', 'blocked'].map(k => '<div style="width:' + (counts[k] / n * 100) + '%;background:' + STATUSES.find(s => s.v === k).c + '"></div>').join('');
+    document.getElementById('ov-progress').textContent = tasks.length ? counts.done + ' / ' + tasks.length : '–';
+    document.getElementById('ov-progress-sub').textContent = tasks.length ? counts.doing + ' in progress · ' + counts.blocked + ' blocked' : 'Shared due-diligence tasks, live for everyone';
+
+    if (!tasks.length) {
+      groupsEl.innerHTML = '<div class="notice">The checklist is empty. ' + (canWrite && db ? 'Add the first task below.' : '') + '</div>';
+      return;
+    }
+    const active = document.activeElement;
+    if (active && active.tagName === 'TEXTAREA' && groupsEl.contains(active)) { groupsEl.dataset.pending = '1'; return; }
+    const cats = CATS.concat(Array.from(new Set(tasks.map(t => t.category))).filter(c => CATS.indexOf(c) < 0));
+    groupsEl.innerHTML = cats.map(cat => {
+      const list = tasks.filter(t => (t.category || 'Other') === cat);
+      if (!list.length) return '';
+      const done = list.filter(t => t.status === 'done').length;
+      return '<div class="task-group"><div style="display:flex;gap:10px;align-items:baseline"><h3>' + esc(cat) + '</h3><span class="small muted num">' + done + '/' + list.length + '</span></div>' +
+        list.map(t => {
+          const who = t.assignee ? (t.assignee === me ? 'You' : (names[t.assignee] || '…')) : 'Unassigned';
+          const dis = canWrite ? '' : ' disabled';
+          const delCtl = !canWrite ? '' : (confirmDel === t.id
+            ? '<span>Delete this task? <button class="linkbtn danger" data-act="del-yes" data-id="' + t.id + '">Delete</button> · <button class="linkbtn" data-act="del-no">Keep</button></span>'
+            : '<button class="linkbtn danger" data-act="del" data-id="' + t.id + '">Delete</button>');
+          return '<div class="task" data-status="' + esc(t.status) + '">' +
+            '<select aria-label="Status" data-act="status" data-id="' + t.id + '"' + dis + '>' + STATUSES.map(s => '<option value="' + s.v + '"' + (s.v === t.status ? ' selected' : '') + '>' + s.label + '</option>').join('') + '</select>' +
+            '<div class="t-title">' + esc(t.title) + '</div><span></span>' +
+            '<div class="t-meta"><span>Owner: <strong>' + esc(who) + '</strong></span>' +
+              (canWrite && me ? (t.assignee === me ? '<button class="linkbtn" data-act="unassign" data-id="' + t.id + '">Unassign</button>' : '<button class="linkbtn" data-act="claim" data-id="' + t.id + '">Assign to me</button>') : '') +
+              (t.updatedAt ? '<span>Updated ' + new Date(t.updatedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + (t.updatedBy ? ' by ' + esc(t.updatedBy === me ? 'you' : (names[t.updatedBy] || 'someone')) : '') + '</span>' : '') +
+              delCtl + '</div>' +
+            '<div class="t-note"><textarea id="note-' + t.id + '" data-act="note" data-id="' + t.id + '" rows="1" placeholder="Notes, findings, links…" aria-label="Notes for ' + esc(t.title) + '"' + (canWrite ? '' : ' readonly') + '>' + esc(t.note || '') + '</textarea></div>' +
+          '</div>';
+        }).join('') + '</div>';
+    }).join('');
+  }
+
+  async function write(id, patch) {
+    if (!db) return;
+    const body = Object.assign({}, patch, { updatedAt: Date.now() });
+    if (me) body.updatedBy = me;
+    try { await db.collection('tasks').doc(id).update(body); }
+    catch (e) {
+      if (e && e.code === 'invalid_argument') { canWrite = false; statusEl.textContent = 'You can view this checklist but not change it. Ask the owner for Contributor access.'; renderTasks(); }
+      else if (e && e.code === 'unavailable') { setTimeout(() => db.collection('tasks').doc(id).update(body).catch(() => {}), 800 + Math.random() * 800); }
+      else statusEl.textContent = 'That change didn\'t save. Try again in a moment.';
+    }
+  }
+
+  groupsEl.addEventListener('change', e => {
+    const el = e.target, id = el.dataset.id;
+    if (el.dataset.act === 'status') write(id, { status: el.value });
+    if (el.dataset.act === 'note') {
+      const t = tasks.find(x => x.id === id);
+      if (t && (t.note || '') !== el.value) write(id, { note: el.value.slice(0, 4000) });
+    }
+  });
+  groupsEl.addEventListener('focusout', () => { if (groupsEl.dataset.pending) { delete groupsEl.dataset.pending; setTimeout(renderTasks, 0); } });
+  groupsEl.addEventListener('click', async e => {
+    const b = e.target.closest('button'); if (!b) return;
+    const id = b.dataset.id, act = b.dataset.act;
+    if (act === 'claim') write(id, { assignee: me });
+    if (act === 'unassign') write(id, { assignee: null });
+    if (act === 'del') { confirmDel = id; renderTasks(); }
+    if (act === 'del-no') { confirmDel = null; renderTasks(); }
+    if (act === 'del-yes') { confirmDel = null; try { await db.collection('tasks').doc(id).delete(); } catch (err) { statusEl.textContent = 'Couldn\'t delete that task.'; } }
+  });
+  document.getElementById('trk-add').addEventListener('submit', async e => {
+    e.preventDefault();
+    const titleEl = document.getElementById('new-title');
+    const title = titleEl.value.trim(); if (!title || !db) return;
+    const order = tasks.reduce((m, t) => Math.max(m, t.order || 0), 0) + 1;
+    try {
+      await db.collection('tasks').add({ title: title.slice(0, 200), category: document.getElementById('new-cat').value, status: 'todo', note: '', assignee: null, order, updatedAt: Date.now(), updatedBy: me || null });
+      titleEl.value = '';
+    } catch (err) {
+      statusEl.textContent = err && err.code === 'quota_exceeded' ? 'The checklist is full. Delete some finished tasks first.' : 'Couldn\'t add that task. Try again.';
+    }
+  });
+
+  renderTasks();
+  (async () => {
+    if (!window.claude || !window.claude.use) { statusEl.textContent = 'The shared checklist loads when this page is opened on claude.ai.'; return; }
+    [db, user] = await Promise.all([window.claude.use('db'), window.claude.use('user')]);
+    if (!db) { statusEl.textContent = 'Sign in on claude.ai to see the shared checklist.'; return; }
+    if (user) {
+      try { me = await user.id(); } catch (e) {}
+      try { const c = await user.can('data.write'); if (c === false) canWrite = false; } catch (e) {}
+    }
+    document.getElementById('trk-add-card').hidden = !canWrite;
+    statusEl.textContent = canWrite ? 'Shared with everyone who opens this page. Changes save and sync instantly.' : 'View only. Ask the owner for Contributor access to update tasks.';
+    db.collection('tasks').orderBy('order').onSnapshot(snap => {
+      tasks = snap.docs.map(d => Object.assign({ id: d.id }, d.data()));
+      renderTasks();
+      resolveNames();
+    }, err => { statusEl.textContent = 'Lost connection to the checklist. Reload the page to reconnect.'; });
+  })();
+})();
+</script>
