@@ -12,28 +12,61 @@
   const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
   const ease = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
   const mix = (a, b, t) => a + (b - a) * t;
-  let live = null;
+  let live = null, film = null, loading = null, broken = false;
+  const canvas = document.createElement('canvas'); canvas.setAttribute('aria-hidden', 'true');
+  const GRAIN = '<svg class="cine-grain" width="120%" height="120%" aria-hidden="true"><filter id="cine-n"><feTurbulence type="fractalNoise" baseFrequency=".85" numOctaves="2"/><feColorMatrix type="saturate" values="0"/></filter><rect width="100%" height="100%" filter="url(#cine-n)"/></svg>';
+  // One 3D world for the whole site, loaded once and moved from page to page.
+  function world() {
+    if (broken || (navigator.connection && navigator.connection.saveData)) return Promise.reject(new Error('no film'));
+    return loading || (loading = load(base + 'three.min.js').then(() => Promise.all(['40px "Alfa Slab One"', '700 40px "Barlow Condensed"'].map((f) => document.fonts.load(f))).catch(() => 0)).then(() => {
+      film = makeFilm(window.THREE, canvas, () => { broken = true; film = null; document.dispatchEvent(new Event('cine:lost')); }); return film;
+    }).catch((e) => { broken = true; throw e; }));
+  }
 
   const home = BR.VIEWS.home, plain = home.render;
-  home.render = (...a) => {
-    stop(); plain(...a);
-    if (calm.matches) return;
-    if (mem.get()) return replayLink();
-    start();
-  };
-  document.addEventListener('br:route', (e) => { if (e.detail !== 'home') stop(); });
+  home.render = (...a) => { stop(); plain(...a); BR.cineBoard = boardRows() || BR.cineBoard; if (!calm.matches && !mem.get()) start(); };
+  // Every other public page opens on its own shot. Working screens (owner, staff, barn tools) stay plain.
+  document.addEventListener('br:route', (e) => {
+    const pg = e.detail; if (pg === 'home' && live) return; stop();
+    if (/^(owner|staff)/.test(pg) || (/^barn-/.test(pg) && pg !== 'barn-video')) return;
+    BR.cineBoard = BR.cineBoard || boardRows(); scene(pg);
+  });
   function replayLink() {
-    const head = document.querySelector('.home-head'); if (!head) return;
+    const head = document.querySelector('.home-head'); if (!head || calm.matches || document.querySelector('.cine-replay')) return;
     const p = document.createElement('p'); p.className = 'cine-replay';
     p.innerHTML = '<button type="button" class="link-btn">▶ Play the opening</button>';
-    p.firstChild.addEventListener('click', () => { mem.set(false); p.remove(); start(); window.scrollTo(0, 0); });
-    head.prepend(p);
+    p.firstChild.addEventListener('click', () => { mem.set(false); stop(); p.remove(); start(); window.scrollTo(0, 0); });
+    head.append(p);
   }
   function stop() { if (live) { live(); live = null; } }
 
+  // A page's opening shot: the live picture sits behind the page's own heading, so headings, links and buttons work as before.
+  function scene(pg) {
+    const app = document.getElementById('app'), row = document.getElementById('back-row');
+    const head = () => app.querySelector('.page-head, .home-head, .pr-head'); if (!head()) return;
+    const el = document.createElement('div'); el.className = 'cine-scene'; el.innerHTML = `${GRAIN}<div class="cine-vig"></div><div class="cine-cut"></div>`; el.prepend(canvas);
+    app.parentNode.insertBefore(el, row || app); document.documentElement.classList.add('cine-page', 'cine-enter'); setTimeout(() => document.documentElement.classList.remove('cine-enter'), 1100); if (pg === 'home') replayLink();
+    let dead = false, raf = 0, last = 0, seen = true, w = 0, h = 0, room = 0;
+    const fit = () => { if (dead) return; const k = head(); if (!k) return; k.classList.add('cine-title'); const nh = Math.round(k.getBoundingClientRect().bottom - el.getBoundingClientRect().top + 30), nw = el.offsetWidth; if (Math.abs(nh - h) < 2 && nw === w) return; h = nh; w = nw; room = k.firstElementChild ? k.firstElementChild.getBoundingClientRect().top - el.getBoundingClientRect().top : h * .4; el.style.height = h + 'px'; if (film) { film.size(w, h, room); if (calm.matches) film.shot(pg, 0, 12, 0); } };
+    const ro = new ResizeObserver(fit), mo = new MutationObserver(() => { ro.disconnect(); if (head()) ro.observe(head()); ro.observe(app.parentNode); fit(); }); mo.observe(app, { childList: true }); ro.observe(head()); fit();
+    const name = () => { const x = head() && head().querySelector('h1'); return pg === 'barn' && x ? x.textContent.trim() : ''; };
+    const tick = (now) => { raf = 0; if (dead || !seen || !film) return; raf = requestAnimationFrame(tick); if (now - last < 30) return; const dt = Math.min(.05, last ? (now - last) / 1000 : .016); last = now; film.shot(pg, clamp(scrollY / Math.max(1, h)), now / 1000, dt); };
+    const io = new IntersectionObserver((x) => { seen = x[0].isIntersecting; if (seen && !raf && !calm.matches) raf = requestAnimationFrame(tick); }); io.observe(el);
+    const lost = () => el.classList.add('still'); document.addEventListener('cine:lost', lost);
+    live = () => { dead = true; cancelAnimationFrame(raf); io.disconnect(); ro.disconnect(); mo.disconnect(); document.removeEventListener('cine:lost', lost); el.remove(); document.documentElement.classList.remove('cine-page'); };
+    world().then(() => { if (dead) return; film.size(w, h, room); const cut = film.go(pg, name(), BR.cineBoard, calm.matches); if (cut) el.classList.add('cut'); film.shot(pg, 0, calm.matches ? 12 : performance.now() / 1000, .016); el.classList.add('ready'); if (!calm.matches && !raf) raf = requestAnimationFrame(tick); }).catch(lost);
+    window.__cine = { ready: () => !!film, still: () => { dead = true; cancelAnimationFrame(raf); if (film) { film.go(pg, name(), BR.cineBoard, true); film.shot(pg, 0, 12, .016); } } };
+  }
+
   // The board shows the same real numbers as the "U.S. this week" strip on this page.
   function boardRows() {
-    const s = document.querySelector('.us-strip'); if (!s) return null;
+    const s = document.querySelector('.us-strip'), US = BR.USDA && BR.USDA.US;
+    if (!s && US && US.bands) { // Opened on another page first: same real averages, straight from the data.
+      const v = (x, d) => x && x.avg ? BR.money(x.avg, d) : '', b = (k) => US.bands[k] || {};
+      const rows = [['Steers 5–6', v(b('500-600').Steers, 2), ''], ['Steers 7–8', v(b('700-800').Steers, 2), ''], ['Heifers 5–6', v(b('500-600').Heifers, 2), ''], ['Slaughter cows', v(US.cows, 2), ''], ['Bred cows /hd', v(US.bred, 0), '']].filter((r) => r[1]);
+      return rows.length ? { rows, when: BR.weekFresh && !BR.weekFresh() ? 'week of ' + BR.weekRange() : 'this week' } : null;
+    }
+    if (!s) return null;
     const rows = [...s.querySelectorAll('.us-strip-nums > div')].map((d) => {
       const c = [...d.children].slice(2).map((x) => x.textContent.trim()).join(' ');
       return [d.querySelector('.k').textContent.trim(), d.querySelector('strong').textContent.trim(), c];
@@ -44,9 +77,9 @@
   }
 
   function start() {
-    const app = document.getElementById('app'), data = boardRows();
+    const app = document.getElementById('app');
     const sec = document.createElement('section'); sec.id = 'cine'; sec.setAttribute('aria-label', 'Opening: the drive to the sale barn');
-    sec.innerHTML = `<div class="cine-stage"><canvas aria-hidden="true"></canvas><svg class="cine-grain" width="120%" height="120%" aria-hidden="true"><filter id="cine-n"><feTurbulence type="fractalNoise" baseFrequency=".85" numOctaves="2"/><feColorMatrix type="saturate" values="0"/></filter><rect width="100%" height="100%" filter="url(#cine-n)"/></svg>
+    sec.innerHTML = `<div class="cine-stage">${GRAIN}
       <div class="cine-vig"></div><div class="cine-bar t"></div><div class="cine-bar b"></div><div class="cine-fade"></div>
       <button type="button" class="cine-btn cine-skip" data-c="skip">Skip</button>
       <div class="shot" data-in="-1" data-out=".13"><h1>Know before you load.</h1><p>Real sale barn prices for cattle, hogs, sheep and goats. Free to look up.</p><div class="cine-btns"><button type="button" class="cine-btn main" data-c="play">▶ Ride along</button><button type="button" class="cine-btn" data-c="down">Pick your state</button></div></div>
@@ -57,9 +90,9 @@
       <div class="cine-prog"></div></div>`;
     app.parentNode.insertBefore(sec, app);
     document.documentElement.classList.add('cine-on');
-    const stage = sec.querySelector('.cine-stage'), canvas = sec.querySelector('canvas'), prog = sec.querySelector('.cine-prog'), fade = sec.querySelector('.cine-fade');
+    const stage = sec.querySelector('.cine-stage'); stage.prepend(canvas); const prog = sec.querySelector('.cine-prog'), fade = sec.querySelector('.cine-fade');
     const shots = [...sec.querySelectorAll('.shot')].map((el) => ({ el, a: +el.dataset.in, b: +el.dataset.out }));
-    let raf = 0, dead = false, film = null, t = 0, playing = 0, last = 0, seen = true;
+    let raf = 0, dead = false, t = 0, playing = 0, last = 0, seen = true;
     const hdr = () => { const h = document.querySelector('.site-header'); sec.style.setProperty('--cine-top', (h && /sticky|fixed/.test(getComputedStyle(h).position) ? h.offsetHeight : 0) + 'px'); }; hdr();
     const off = () => parseFloat(sec.style.getPropertyValue('--cine-top')) || 0;
     const range = () => Math.max(1, sec.offsetHeight - stage.offsetHeight);
@@ -70,7 +103,7 @@
       const b = e.target.closest('[data-c]'); if (!b) return;
       if (b.dataset.c === 'play') { playing = 1; window.scrollTo(0, Math.max(scrollY, top())); }
       if (b.dataset.c === 'down') toPage();
-      if (b.dataset.c === 'skip') { mem.set(true); stop(); window.scrollTo(0, 0); replayLink(); }
+      if (b.dataset.c === 'skip') { mem.set(true); stop(); window.scrollTo(0, 0); scene('home'); }
     });
     // Touching the wheel, screen or keys takes over from Play.
     const grab = (e) => { if (!(e.target.closest && e.target.closest('[data-c="play"]'))) playing = 0; };
@@ -92,14 +125,12 @@
     const size = () => { hdr(); if (film) film.size(stage.clientWidth, stage.clientHeight); };
     const still = () => { if (!dead) sec.classList.add('still'); };
     addEventListener('resize', size);
-    live = () => { dead = true; cancelAnimationFrame(raf); io.disconnect(); removeEventListener('resize', size); ['wheel', 'touchstart', 'keydown'].forEach((k) => removeEventListener(k, grab)); if (film) film.end(); sec.remove(); document.documentElement.classList.remove('cine-on'); };
+    live = () => { dead = true; cancelAnimationFrame(raf); io.disconnect(); removeEventListener('resize', size); ['wheel', 'touchstart', 'keydown'].forEach((k) => removeEventListener(k, grab)); document.removeEventListener('cine:lost', still); sec.remove(); document.documentElement.classList.remove('cine-on'); };
     // For tests and for making the still picture.
     window.__cine = { at: (x) => { playing = 0; window.scrollTo(0, top() + x * range()); t = x; paint(); if (film) film.draw(x, 12, .016); }, ready: () => !!film };
     paint(); raf = requestAnimationFrame(tick);
-    if (navigator.connection && navigator.connection.saveData) return still();
-    load(base + 'three.min.js').then(() => Promise.all([document.fonts ? document.fonts.load('40px "Alfa Slab One"') : 0, document.fonts ? document.fonts.load('700 40px "Barlow Condensed"') : 0]).catch(() => 0)).then(() => {
-      if (dead) return; film = makeFilm(window.THREE, canvas, data, still); size(); film.draw(t, 0, .016); sec.classList.add('ready');
-    }).catch(still); // No 3D on this device: one still picture with the headline.
+    document.addEventListener('cine:lost', still);
+    world().then(() => { if (dead) return; film.go('film', '', BR.cineBoard, true); size(); film.draw(t, 0, .016); sec.classList.add('ready'); }).catch(still); // No 3D on this device: one still picture with the headline.
   }
   function load(src) {
     if (window.THREE) return Promise.resolve();
@@ -107,8 +138,8 @@
   }
 
   // ------------------------------------------------------------------ the film
-  function makeFilm(T, canvas, data, still) {
-    const small = innerWidth < 760;
+  function makeFilm(T, canvas, still) {
+    const small = innerWidth < 760; let data = null;
     const R = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     R.setPixelRatio(Math.min(devicePixelRatio || 1, small ? 1.6 : 1.5));
     R.toneMapping = T.ACESFilmicToneMapping; R.toneMappingExposure = 1.05;
@@ -206,7 +237,8 @@
     box(.32, 5.6, .16, white, -3.36, 2.8, .1, barn); box(.32, 5.6, .16, white, 3.36, 2.8, .1, barn); box(7.1, .34, .16, white, 0, 5.57, .1, barn);
     box(2.3, 2.1, .1, std({ color: 0x5e1710 }), 0, 10.2, .06, barn); [[2.5, .18, 0, 11.3], [2.5, .18, 0, 9.1], [.18, 2.3, -1.2, 10.2], [.18, 2.3, 1.2, 10.2]].forEach((q) => box(q[0], q[1], .16, white, q[2], q[3], .1, barn));
     const saleT = tex(1024, 190, (g, w, h) => { g.fillStyle = '#f4ead2'; g.fillRect(0, 0, w, h); g.strokeStyle = '#1b1714'; g.lineWidth = 10; g.strokeRect(10, 10, w - 20, h - 20); g.fillStyle = '#1b1714'; g.font = '104px "Alfa Slab One", Georgia, serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('SALE TODAY', w / 2, h / 2 + 6); });
-    box(8.4, 1.55, .14, std({ map: saleT, emissiveMap: saleT, emissive: 0xffe0b0, emissiveIntensity: .32 }), 0, 7.35, .12, barn);
+    const saleM = std({ map: saleT, emissiveMap: saleT, emissive: 0xffe0b0, emissiveIntensity: .32 }); box(8.4, 1.55, .14, saleM, 0, 7.35, .12, barn); let nameT = null;
+    const setSign = (n) => { if (nameT) { nameT.dispose(); nameT = null; } if (n) nameT = tex(1024, 190, (g, w, h) => { g.fillStyle = '#f4ead2'; g.fillRect(0, 0, w, h); g.strokeStyle = '#1b1714'; g.lineWidth = 10; g.strokeRect(10, 10, w - 20, h - 20); g.fillStyle = '#1b1714'; g.textAlign = 'center'; g.textBaseline = 'middle'; let f = 104; do { g.font = `${f}px "Alfa Slab One", Georgia, serif`; f -= 4; } while (g.measureText(n).width > w - 90 && f > 38); g.fillText(n, w / 2, h / 2 + 6, w - 70); }); saleM.map = saleM.emissiveMap = nameT || saleT; };
     const winM = new T.MeshBasicMaterial({ color: 0xffc66a }); [-7.6, 7.6].forEach((x) => { const p = new T.Mesh(new T.PlaneGeometry(1.9, 1.9), winM); p.position.set(x, 3.4, .06); barn.add(p); box(2.3, .2, .12, white, x, 4.42, .1, barn); box(2.3, .2, .12, white, x, 2.38, .1, barn); [-1.05, 0, 1.05].forEach((k) => box(k ? .2 : .1, 2, .12, white, x + k, 3.4, .1, barn)); box(1.9, .1, .12, white, x, 3.4, .1, barn); glow(0xffa94a, 5, x, 3.4, .5, .3, barn); });
     const doorT = tex(512, 512, plank('#7f2118', 'rgba(20,4,2,.7)', 8)); const doors = [-1, 1].map((s) => { const g = new T.Group(); g.position.set(s * 1.6, 2.7, .24); box(3.2, 5.4, .12, std({ map: doorT }), 0, 0, 0, g); box(3.2, .24, .05, white, 0, 2.55, .08, g); box(3.2, .24, .05, white, 0, -2.55, .08, g); box(.24, 5.2, .05, white, -1.45, 0, .08, g); box(.24, 5.2, .05, white, 1.45, 0, .08, g); const x = box(.22, 5.75, .045, white, 0, 0, .08, g); x.rotation.z = s * .515; barn.add(g); return g; });
     box(13.4, .12, .12, steel, 0, 5.5, .34, barn);
@@ -235,7 +267,7 @@
     // The sale board, with real numbers
     let board = null, shape = '';
     function drawBoard(tall) {
-      const key = tall ? 'p' : 'w'; if (key === shape) return; shape = key; if (board) { ins.remove(board); board.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); }
+      const key = (tall ? 'p' : 'w') + JSON.stringify(data); if (key === shape) return; shape = key; if (board) { ins.remove(board); board.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material && o.material.map && o.material !== woodDk) { o.material.map.dispose(); o.material.dispose(); } }); }
       board = new T.Group(); const W = tall ? 7.4 : 12, H = tall ? 6 : 5, cw = tall ? 1036 : 1680, ch = tall ? 840 : 700;
       const bt = tex(cw, ch, (g) => {
         g.fillStyle = '#0c0b0a'; g.fillRect(0, 0, cw, ch); g.fillStyle = 'rgba(255,190,90,.035)'; for (let y = 0; y < ch; y += 6) g.fillRect(0, y, cw, 2);
@@ -258,29 +290,71 @@
     const A = [[0, 0, 6.4, -150], [.14, 0, 4.6, -150], [.3, 0, 4.2, -150], [.46, 0, 4.8, -150], [.58, 0, 5, -152], [.68, 0, 4.2, -160], [.78, 0, 4.6, -185], [.88, 0, 5, -185], [1, 0, 5.1, -185]];
     const at = (k, t, o) => { let i = 0; while (i < k.length - 2 && t > k[i + 1][0]) i++; const a = k[i], b = k[i + 1], h = b[0] - a[0], u = clamp((t - a[0]) / h), p = k[i - 1] || a, n = k[i + 2] || b, u2 = u * u, u3 = u2 * u;
       const f = (c) => { const m0 = p === a ? 0 : (b[c] - p[c]) / (b[0] - p[0]) * h, m1 = n === b ? 0 : (n[c] - a[c]) / (n[0] - a[0]) * h; return (2 * u3 - 3 * u2 + 1) * a[c] + (u3 - 2 * u2 + u) * m0 + (-2 * u3 + 3 * u2) * b[c] + (u3 - u2) * m1; }; o.set(f(1), f(2), f(3)); };
-    const look = new T.Vector3(); let asp = 1.6, gone = false, slow = 0, eco = false;
+    // Where each page's shot is. p: camera, l: what it looks at, day: 0 night to 1 morning, inn: inside the barn, rig: truck [x, z, turn].
+    const SHOTS = {
+      home: { p: [2.2, 7.2, 47], l: [0, 4, -60], day: .14, rig: [0, 8] },
+      market: { inn: 1, p: [3.6, 3.7, -165.5], l: [-.6, 1.5, -176], fov: 42 },
+      us: { p: [-46, 34, 34], l: [2, 0, -96], day: .5, s: 6, fov: 42 },
+      barns: { p: [-19, 2.6, -112], l: [-1, 5.4, -150], day: .5, open: 1, fov: 42 },
+      barn: { p: [-7, 2.2, -127], l: [0, 6, -150], day: .3, open: 1, fov: 42 },
+      week: { inn: 1, p: [2.6, 2.7, -172.5], l: [0, 3.6, -184], fov: 44 },
+      near: { p: [0, 2.3, 22], l: [0, 3.2, -30], day: .36, rig: [0, 5], v: (a) => -95 * (1 - Math.exp(-a / 45)), fov: 44 },
+      net: { p: [4.1, 1.5, -49], l: [-.3, 1.5, -62], day: .4, rig: [-.5, -62, .12], fov: 42 },
+      compare: { p: [7.6, 1.5, 1.5], l: [11.2, 1.2, -9], day: .46, fov: 38 },
+      alerts: { p: [15, 2, -116], l: [1, 5.6, -150], day: .03, fov: 42 },
+      pricing: { c: 1, p: [-1.6, 1.5, -7.5], l: [0, 4.6, -22], day: .4, fov: 46 },
+      'my-stats': { p: [-7.4, 1.5, 14.5], l: [-10.4, 1.15, 5], day: .34, fov: 36 },
+      'how-to': { p: [0, 2.5, -30], l: [0, 4.6, -150], day: .26, rig: [0, -48], v: (a) => -50 * (1 - Math.exp(-a / 40)), fov: 36 },
+      real: { inn: 1, p: [-4.6, 3.6, -166], l: [.4, 1.6, -176], fov: 42 },
+      data: { inn: 1, p: [-2, 3.4, -168], l: [0, 6, -185], fov: 42 },
+      other: { p: [9.4, 5.2, 4], l: [4, 4.4, -60], day: .3, s: 2, fov: 42 }
+    };
+    let cur = null, from = null, pose = null, mv = 1, began = 0;
+    const look = new T.Vector3(); let asp = 1.6, vw = 1, vh = 1, sky0 = 1, gone = false, slow = 0, eco = false;
     canvas.addEventListener('webglcontextlost', () => { gone = true; still(); });
 
     return {
-      size(w, h) { asp = w / h; cam.aspect = asp; R.setSize(w, h, false); drawBoard(asp < .95); },
+      size(w, h, room) { sky0 = room || h * .4; vw = w; vh = h; asp = w / h; cam.aspect = asp; R.setSize(w, h, false); drawBoard(asp < .95); },
       draw(t, s, dt) {
         if (gone) return;
         if (dt > .034) slow++; else if (slow > 0) slow -= .5; if (slow > 45 && !eco) { eco = true; R.setPixelRatio(1); R.shadowMap.enabled = false; sun.castShadow = false; grass.count = 2500; S.traverse((o) => { if (o.material && o.material.isMeshStandardMaterial) o.material.needsUpdate = true; }); this.size(canvas.clientWidth, canvas.clientHeight); }
-        at(K, t, cam.position); at(A, t, look); const inn = ease(.66, .76, t), day = ease(.02, .52, t), drive = ease(.08, .2, t) * (1 - ease(.44, .56, t));
-        cam.position.y += Math.sin(s * 7) * .012 * drive; cam.position.x += Math.sin(s * .5) * .12 * (1 - inn) + Math.sin(s * .4) * .1 * inn; if (asp < .95) look.y -= 34 * (1 - ease(.02, .17, t)); else look.x -= 34 * (1 - ease(.02, .17, t)); cam.lookAt(look);
-        const tall = asp < .95; cam.fov = mix(mix(tall ? 58 : 40, tall ? 60 : 44, drive), tall ? 52 : 36, inn); cam.updateProjectionMatrix();
+        const tall = asp < .95, inn = ease(.66, .76, t), day = ease(.02, .52, t), drive = ease(.08, .2, t) * (1 - ease(.44, .56, t)), park = ease(.4, .56, t);
+        cam.clearViewOffset(); at(K, t, cam.position); at(A, t, look);
+        cam.position.y += Math.sin(s * 7) * .012 * drive; cam.position.x += Math.sin(s * .5) * .12 * (1 - inn) + Math.sin(s * .4) * .1 * inn;
+        if (tall) look.y -= 34 * (1 - ease(.02, .17, t)); else look.x -= 34 * (1 - ease(.02, .17, t));
+        let rz = Math.min(Math.max(mix(8, -118, ease(.03, .46, t)), -118), cam.position.z - 15) - 6 * park; if (t > .46) rz = mix(rz, -124, ease(.46, .5, t));
+        apply({ inn, day, drive, sky: t, open: ease(.52, .67, t), glow: 1 - ease(.68, .74, t), room: ease(.5, .7, t), stars: 1 - ease(.06, .3, t), sun: ease(.12, .5, t), fov: mix(mix(tall ? 58 : 40, tall ? 60 : 44, drive), tall ? 52 : 36, inn), rig: t < .72 ? [13 * park * park, rz, -Math.sin(park * Math.PI) * .42] : null }, s);
+      },
+      // Change shots. Glides when both are outdoors or both indoors; otherwise it cuts. Says whether it cut.
+      go(pg, name, d, now) {
+        if (d) data = d; drawBoard(asp < .95); setSign(name); const was = cur; cur = SHOTS[pg] || SHOTS.other; if (cur.day == null) cur.day = 1; if (pg === 'film') { cur = null; from = null; return true; }
+        const cut = now || !was || !!was.inn !== !!cur.inn; from = cut ? null : pose; mv = 0; began = 0; return cut;
+      },
+      // One frame of a page's shot. y: how far the page has scrolled past it.
+      shot(pg, y, s, dt) {
+        if (gone || !cur) return; if (dt > .06) slow++; if (!began) began = s; mv = Math.min(1, mv + (dt || 0) / 1.9); const u = from ? mv * mv * (3 - 2 * mv) : 1, a = s - began, tall = asp < 1.15;
+        const v = cur.v ? cur.v(a) : 0, sway = calm.matches ? 0 : 1, push = sway * (1 - Math.exp(-a / 14)); const p = new T.Vector3(...cur.p), l = new T.Vector3(...cur.l); p.z += v; l.z += v;
+        p.lerp(l, .06 * push + .05 * y); p.x += Math.sin(s * .23) * .22 * sway * (cur.s || 1); p.y += Math.sin(s * .31) * .07 * sway + y * 1.1; if (tall) p.lerp(l, cur.near || 0);
+        const n = { p, l, day: cur.day, fov: (cur.fov || 40) + (tall ? 10 : 0), rz: cur.rig ? cur.rig[1] + v : 0 };
+        if (from) { n.p = from.p.clone().lerp(p, u); n.p.y += Math.sin(u * Math.PI) * Math.min(9, from.p.distanceTo(p) * .07); n.l = from.l.clone().lerp(l, u); n.day = mix(from.day, n.day, u); n.fov = mix(from.fov, n.fov, u); }
+        if (mv >= 1) from = null; pose = n; cam.position.copy(n.p); look.copy(n.l);
+        // Put the subject beside the heading on a computer, above it on a phone.
+        const mid = tall || cur.c; cam.setViewOffset(vw, vh, mid ? 0 : -vw * .2, mid ? vh / 2 - sky0 * .6 : vh * .02, vw, vh);
+        const inn = cur.inn ? 1 : 0, d = n.day; apply({ inn, day: d, drive: cur.v ? .8 : 0, sky: d, open: cur.open || 0, glow: 1, room: cur.open || inn ? 1 : 0, stars: 1 - ease(.06, .34, d), sun: ease(.1, .5, d), fov: n.fov, rig: cur.rig ? [cur.rig[0], n.rz, cur.rig[2] || 0] : null }, s);
+      }
+    };
+    function apply(o, s) {
+        const { inn, day, drive } = o, t = o.sky; cam.lookAt(look); cam.fov = o.fov; cam.updateProjectionMatrix();
         let i = 0; while (i < skyK.length - 2 && t > skyK[i + 1][0]) i++; const a = skyK[i], b = skyK[i + 1], u = ease(a[0], b[0], t); skyU.top.value.lerpColors(a[1], b[1], u); skyU.mid.value.lerpColors(a[2], b[2], u); skyU.low.value.lerpColors(a[3], b[3], u);
-        sunDir.set(.36, mix(-.07, .085, day), -1).normalize(); skyU.glow.value = .25 + .75 * day; stars.material.opacity = 1 - ease(.06, .3, t); sky.position.copy(cam.position); stars.position.copy(cam.position);
+        sunDir.set(.36, mix(-.07, .085, day), -1).normalize(); skyU.glow.value = .25 + .75 * day; stars.material.opacity = o.stars; sky.position.copy(cam.position); stars.position.copy(cam.position);
         S.fog.color.copy(skyU.low.value).multiplyScalar(mix(.5, .8, day)); S.fog.near = mix(30, 45, day); S.fog.far = mix(300, 380, day); if (inn > .5) { S.fog.color.set(0x2a1a0f); S.fog.near = 20; S.fog.far = 90; }
-        hemi.intensity = mix(mix(1.5, 1.6, day), .3, inn); hemi.color.setHex(0x8fa8ff).lerp(C(0xffd9b8), day); sun.intensity = 4.2 * ease(.12, .5, t) * (1 - inn); sun.target.position.set(0, 0, cam.position.z - 34); sun.position.copy(sun.target.position).addScaledVector(sunDir, 130); sun.position.y += 16;
-        const open = ease(.52, .67, t); doors.forEach((d, k) => { d.position.x = (k ? 1 : -1) * (1.6 + 3.25 * open); }); spill.intensity = 130 * open * (1 - inn); doorGlow.material.opacity = .55 * open * (1 - ease(.68, .74, t)); lamps.forEach((l) => { l.intensity = 11 * (1 - inn); }); ins.visible = t > .5; inL.forEach((l, k) => { l.intensity = l.userData.p * ease(.5, .7, t) * (1 + Math.sin(s * 3 + k * 2) * .015); }); coneM.opacity = .04 * inn;
-        const park = ease(.4, .56, t), rz = Math.max(mix(8, -118, ease(.03, .46, t)), -118); rig.position.set(13 * park * park, .02 + Math.sin(s * 9) * .012 * drive, Math.min(rz, cam.position.z - 15) - 6 * park); if (t > .46) rig.position.z = mix(rig.position.z, -124, ease(.46, .5, t)); rig.rotation.y = -Math.sin(park * Math.PI) * .42; wheels.forEach((w) => { w.rotation.x = rig.position.z / .4; }); tails.forEach((g) => { g.material.opacity = .55 + .45 * ease(.36, .44, t); }); headL.forEach((g) => { g.material.opacity = .5 * (1 - day); }); rig.visible = t < .72;
-        const dp = dG.attributes.position; dP.forEach((q, k) => { const l = (q.l + s * .22) % 1; dp.setXYZ(k, rig.position.x + (q.x - .5) * (1.6 + l * 5), .25 + q.y * .5 + l * 1.3, rig.position.z + 4 + l * 11); }); dp.needsUpdate = true; dust.material.opacity = .1 * drive; dust.material.color.setHex(0x6b6a80).lerp(C(0xffc48c), day); dust.visible = drive > .01;
+        hemi.intensity = mix(mix(1.5, 1.6, day), .3, inn); hemi.color.setHex(0x8fa8ff).lerp(C(0xffd9b8), day); sun.intensity = 4.2 * o.sun * (1 - inn); sun.target.position.set(0, 0, cam.position.z - 34); sun.position.copy(sun.target.position).addScaledVector(sunDir, 130); sun.position.y += 16;
+        doors.forEach((d, k) => { d.position.x = (k ? 1 : -1) * (1.6 + 3.25 * o.open); }); spill.intensity = 130 * o.open * (1 - inn); doorGlow.material.opacity = .55 * o.open * o.glow * (inn ? 0 : 1); lamps.forEach((l) => { l.intensity = 11 * (1 - inn); }); ins.visible = o.room > 0; inL.forEach((l, k) => { l.intensity = l.userData.p * o.room * (1 + Math.sin(s * 3 + k * 2) * .015); }); coneM.opacity = .04 * inn;
+        rig.visible = !!o.rig; if (o.rig) { rig.position.set(o.rig[0], .02 + Math.sin(s * 9) * .012 * drive, o.rig[1]); rig.rotation.y = o.rig[2]; wheels.forEach((w) => { w.rotation.x = rig.position.z / .4; }); tails.forEach((g) => { g.material.opacity = 1 - .45 * drive; }); headL.forEach((g) => { g.material.opacity = .5 * (1 - day); }); }
+        dust.visible = drive > .01; if (dust.visible) { const dp = dG.attributes.position; dP.forEach((q, k) => { const l = (q.l + s * .22) % 1; dp.setXYZ(k, rig.position.x + (q.x - .5) * (1.6 + l * 5), .25 + q.y * .5 + l * 1.3, rig.position.z + 4 + l * 11); }); dp.needsUpdate = true; dust.material.opacity = .1 * drive; dust.material.color.setHex(0x6b6a80).lerp(C(0xffc48c), day); }
         herd.forEach((h, k) => { h.rotation.z = Math.sin(s * .7 + k) * .008; }); inRing.forEach((c, k) => { const g = s * .16 + k * .95, r = 3.5 - k * .35; c.position.set(Math.cos(g) * r, .06 + Math.abs(Math.sin(s * 4 + k)) * .02, RZ + Math.sin(g) * r); c.rotation.y = -g - Math.PI / 2; });
         motes.rotation.y = Math.sin(s * .05) * .02; motes.position.y = Math.sin(s * .2) * .3;
         R.render(S, cam);
-      },
-      end() { S.traverse((o) => { if (o.geometry) o.geometry.dispose(); const m = o.material; if (m) (Array.isArray(m) ? m : [m]).forEach((x) => { ['map', 'emissiveMap'].forEach((k) => x[k] && x[k].dispose()); x.dispose(); }); }); R.dispose(); if (R.forceContextLoss) R.forceContextLoss(); }
-    };
+    }
   }
 })();

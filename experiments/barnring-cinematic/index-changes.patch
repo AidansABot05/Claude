@@ -1,0 +1,19 @@
+diff --git a/index.html b/index.html
+index 62915c6..f44d0b1 100644
+--- a/index.html
++++ b/index.html
+@@ -1415,6 +1415,7 @@ html.banner-closed .proto-banner { display: none; }
+ }
+ </style>
+ <div class="proto-banner" id="proto-banner"><a class="tut-link" href="#/how-to">▶ New here? Watch the tutorial</a> <span class="banner-more"><strong class="update-note">Updates coming frequently as we add more data for everything. <a class="fb-link" href="mailto:aidanrains@barnring.com?subject=BarnRing%20feedback">Email us your feedback, the good and the bad →</a></strong> Real prices from 350+ barns · anything marked <strong>SAMPLE</strong> is an example, not a real sale.</span> <a href="#/data">What's real?</a><button type="button" class="banner-x" id="banner-x" aria-label="Close this message">×</button></div>
++<script>document.documentElement.dataset.theme = 'dark'; /* cinematic look: the whole site uses the lamp-lit dark colors */</script>
+ <script>try { if (localStorage.getItem('br-banner-closed') === '1') document.documentElement.classList.add('banner-closed'); } catch (e) { /* storage unavailable */ }</script>
+ 
+   <header class="site-header">
+@@ -10815,5 +10816,6 @@ The user is looking at ${BR.ST.name} (${BR.ST.code}), page "${document.title}".`
+   if (BR.route && document.body.dataset.page) decorate(document.body.dataset.page);
+ })();
+ </script>
++<script src="cinema/cinema.js"></script>
+ </body>
+ </html>
